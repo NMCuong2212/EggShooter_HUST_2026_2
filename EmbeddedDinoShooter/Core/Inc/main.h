@@ -54,6 +54,8 @@ extern "C" {
 void Error_Handler(void);
 
 /* USER CODE BEGIN EFP */
+void Joystick_Read(uint8_t *outX, uint8_t *outY);
+uint8_t Button_IsPressed(void);
 
 /* USER CODE END EFP */
 

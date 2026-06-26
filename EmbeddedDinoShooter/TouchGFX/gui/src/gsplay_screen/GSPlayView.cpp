@@ -4,13 +4,34 @@
 #include "stm32f4xx_hal.h"
 #include "main.h"
 #include <math.h>
+
 extern uint32_t gSeed;
+
+extern "C" void Joystick_Read(uint8_t *outX, uint8_t *outY);
+extern "C" uint8_t Button_IsPressed(void);
+
+// Tốc độ bay của viên bóng (pixel/tick)
+static const float BULLET_SPEED = 6.0f;
+
+// Số quả tối thiểu trong 1 nhóm cùng màu để nổ
+static const int MIN_GROUP_TO_POP = 3;
 
 GSPlayView::GSPlayView()
 {
     yOffset = -250;
     isDropping = true;
     tickCounter = 0;
+
+    isBulletFlying = false;
+    bulletX = 0.0f;
+    bulletY = 0.0f;
+    bulletVX = 0.0f;
+    bulletVY = 0.0f;
+    bulletColor = 0;
+    wasButtonPressed = false;
+
+    currentEggColor = 0;
+    nextEggColor = 0;
 }
 
 uint32_t GSPlayView::Random()
@@ -19,15 +40,49 @@ uint32_t GSPlayView::Random()
     return gSeed;
 }
 
+void GSPlayView::SetEggBitmap(touchgfx::Image& img, uint8_t color)
+{
+    switch(color)
+    {
+    case 0:
+        img.setBitmap(touchgfx::Bitmap(BITMAP_GREEN_ID));
+        break;
+    case 1:
+        img.setBitmap(touchgfx::Bitmap(BITMAP_PINK_ID));
+        break;
+    case 2:
+        img.setBitmap(touchgfx::Bitmap(BITMAP_YELLOW_ID));
+        break;
+    default:
+        img.setBitmap(touchgfx::Bitmap(BITMAP_BUBBLEPOINT_ID));
+        break;
+    }
+    img.invalidate();
+}
+
+void GSPlayView::RollNextEgg()
+{
+    Random();
+    nextEggColor = (Random() >> 24) % 4;
+    SetEggBitmap(nextEgg, nextEggColor);
+}
+
 void GSPlayView::setupScreen()
 {
     GSPlayViewBase::setupScreen();
 
-    for(int r = 0; r < ROWS; r++)
+    // Hàng 0 luôn để TRỐNG, làm vùng đệm để viên đạn luôn có chỗ dính ngay từ đầu game.
+    // Lưới các quả trứng "thật" bắt đầu từ hàng 1.
+    for(int c = 0; c < COLS; c++)
+    {
+        grid[0][c] = EMPTY_CELL;
+    }
+
+    for(int r = 1; r < ROWS; r++)
     {
         for(int c = 0; c < COLS; c++)
         {
-            if(r == 0 && c == 0)
+            if(r == 1 && c == 0)
             {
                 grid[r][c] = (Random() >> 16) % 4;
             }
@@ -69,6 +124,18 @@ void GSPlayView::setupScreen()
     UpdateAim();
 
     RenderGrid();
+
+    // ----- KHỞI TẠO VIÊN BÓNG BẮN (đang bay) -----
+    bullet.setBitmap(touchgfx::Bitmap(BITMAP_GREEN_ID));
+    bullet.setVisible(false);
+    add(bullet);
+
+    // ----- KHỞI TẠO MÀU QUẢ HIỆN TẠI VÀ KẾ TIẾP -----
+    Random();
+    currentEggColor = (Random() >> 24) % 4;
+    SetEggBitmap(currentEgg, currentEggColor);
+
+    RollNextEgg();
 }
 
 void GSPlayView::RenderGrid()
@@ -79,6 +146,15 @@ void GSPlayView::RenderGrid()
     {
         for(int c = 0; c < COLS; c++)
         {
+            // Ô trống (đã nổ) -> ẩn hẳn, không vẽ
+            if(grid[r][c] == EMPTY_CELL)
+            {
+                eggs[index].setVisible(false);
+                eggs[index].invalidate();
+                index++;
+                continue;
+            }
+
             switch(grid[r][c])
             {
             case 0:
@@ -123,19 +199,34 @@ void GSPlayView::RenderGrid()
 
 void GSPlayView::handleTickEvent()
 {
+    // ----- ĐỌC JOYSTICK -----
+    uint8_t joyX, joyY;
+    Joystick_Read(&joyX, &joyY);
+
+    float normalized = joyX / 255.0f;
+    gunAngle = 150.0f - normalized * 120.0f;
+
+    if(gunAngle < 30) gunAngle = 30;
+    if(gunAngle > 150) gunAngle = 150;
+
+    UpdateAim();
+
+    // ----- KIỂM TRA NÚT BẮN -----
+    uint8_t isPressed = Button_IsPressed();
+
+    if(isPressed && !wasButtonPressed)
+    {
+        FireBullet();
+    }
+    wasButtonPressed = isPressed;
+
+    // ----- CẬP NHẬT VIÊN BÓNG ĐANG BAY -----
+    UpdateBullet();
+
     if(!isDropping)
         return;
 
     tickCounter++;
-
-    gunAngle += 1;
-
-    if(gunAngle > 150)
-    {
-        gunAngle = 30;
-    }
-
-    UpdateAim();
 
     if(tickCounter >= 7)
     {
@@ -170,6 +261,376 @@ void GSPlayView::UpdateAim()
         aimDots[i].setXY(x, y);
         aimDots[i].invalidate();
     }
+}
+
+void GSPlayView::FireBullet()
+{
+    if(isBulletFlying)
+        return;
+
+    float rad = gunAngle * 3.1415926f / 180.0f;
+
+    bulletX = 104.0f;
+    bulletY = 250.0f;
+
+    bulletVX = cosf(rad) * BULLET_SPEED;
+    bulletVY = -sinf(rad) * BULLET_SPEED;
+
+    // Lưu màu của viên đạn NGAY LÚC NÀY (trước khi currentEggColor bị đổi sang quả mới)
+    bulletColor = currentEggColor;
+
+    SetEggBitmap(bullet, bulletColor);
+
+    bullet.setXY((int)bulletX, (int)bulletY);
+    bullet.setVisible(true);
+    bullet.invalidate();
+
+    isBulletFlying = true;
+
+    currentEggColor = nextEggColor;
+    SetEggBitmap(currentEgg, currentEggColor);
+
+    RollNextEgg();
+}
+
+void GSPlayView::UpdateBullet()
+{
+    if(!isBulletFlying)
+        return;
+
+    bulletX += bulletVX;
+    bulletY += bulletVY;
+
+    // Va chạm trái/phải màn hình -> nảy lại (đơn giản hoá: đảo vận tốc X)
+    if(bulletX < 0.0f)
+    {
+        bulletX = 0.0f;
+        bulletVX = -bulletVX;
+    }
+    else if(bulletX > 240.0f - 32.0f)
+    {
+        bulletX = 240.0f - 32.0f;
+        bulletVX = -bulletVX;
+    }
+
+    // Kiểm tra va chạm với lưới hoặc "trần" trên cùng
+    if(CheckBulletCollision())
+    {
+        // Đã xử lý xong (dính lưới hoặc nổ nhóm), dừng viên đạn
+        isBulletFlying = false;
+        bullet.setVisible(false);
+        bullet.invalidate();
+        return;
+    }
+
+    // Phòng hờ: nếu vì lý do gì đó viên đạn vượt qua cả vùng trần mà chưa được
+    // CheckBulletCollision() bắt được (ví dụ yOffset thay đổi giữa lúc bắn),
+    // ép buộc gắn nó vào hàng 0 ngay tại đây, không để biến mất vô ích.
+    if(bulletY < (float)yOffset - (float)CELL_H)
+    {
+        int forceCol;
+        float colOffset = 0.0f; // hàng 0 luôn offset = 0
+        forceCol = (int)roundf((bulletX - colOffset) / (float)CELL_W);
+        if(forceCol < 0) forceCol = 0;
+        if(forceCol >= COLS) forceCol = COLS - 1;
+
+        // Tìm hàng gần trần nhất còn trống tại cột này
+        int forceRow = 0;
+        while(forceRow < ROWS && grid[forceRow][forceCol] != EMPTY_CELL)
+        {
+            forceRow++;
+        }
+
+        if(forceRow < ROWS)
+        {
+            grid[forceRow][forceCol] = bulletColor;
+            RenderGrid();
+
+            int groupRows[ROWS * COLS];
+            int groupCols[ROWS * COLS];
+            int groupCount = FindConnectedGroup(forceRow, forceCol, grid[forceRow][forceCol], groupRows, groupCols);
+
+            if(groupCount >= MIN_GROUP_TO_POP)
+            {
+                RemoveGroup(groupRows, groupCols, groupCount);
+                RenderGrid();
+            }
+        }
+
+        isBulletFlying = false;
+        bullet.setVisible(false);
+        bullet.invalidate();
+        return;
+    }
+
+    bullet.setXY((int)bulletX, (int)bulletY);
+    bullet.invalidate();
+}
+
+// ========================= LOGIC VA CHẠM + NỔ BÓNG =========================
+
+void GSPlayView::PixelToCell(float x, float y, int &outRow, int &outCol)
+{
+    // Hàng được tính trước (vì offset cột phụ thuộc vào hàng chẵn/lẻ)
+    int row = (int)roundf((y - yOffset) / (float)CELL_H);
+
+    if(row < 0) row = 0;
+    if(row >= ROWS) row = ROWS - 1;
+
+    float colOffset = (row % 2) ? 16.0f : 0.0f;
+    int col = (int)roundf((x - colOffset) / (float)CELL_W);
+
+    if(col < 0) col = 0;
+    if(col >= COLS) col = COLS - 1;
+
+    outRow = row;
+    outCol = col;
+}
+
+void GSPlayView::CellToPixelCenter(int row, int col, float &outX, float &outY)
+{
+    float colOffset = (row % 2) ? 16.0f : 0.0f;
+    // +CELL_W/2, +CELL_H/2 để lấy tâm ô thay vì góc trên-trái
+    outX = col * (float)CELL_W + colOffset + (float)CELL_W / 2.0f;
+    outY = row * (float)CELL_H + yOffset + (float)CELL_H / 2.0f;
+}
+
+int GSPlayView::GetNeighbors(int row, int col, int outRows[6], int outCols[6])
+{
+    int count = 0;
+
+    // Lân cận cùng hàng: trái, phải
+    int sameRowOffsets[2][2] = { {0, -1}, {0, 1} };
+
+    // Lân cận hàng trên/dưới: phụ thuộc parity (hàng chẵn/lẻ) do lưới lệch
+    // Hàng lẻ (offset +16, lệch phải so với hàng chẵn): hàng trên/dưới lân cận là (col, col+1)
+    // Hàng chẵn: hàng trên/dưới lân cận là (col-1, col)
+    int diagOffsets[2];
+    if(row % 2 == 0)
+    {
+        diagOffsets[0] = -1; // col - 1
+        diagOffsets[1] = 0;  // col
+    }
+    else
+    {
+        diagOffsets[0] = 0;  // col
+        diagOffsets[1] = 1;  // col + 1
+    }
+
+    // Cùng hàng
+    for(int i = 0; i < 2; i++)
+    {
+        int nr = row + sameRowOffsets[i][0];
+        int nc = col + sameRowOffsets[i][1];
+        if(nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS)
+        {
+            outRows[count] = nr;
+            outCols[count] = nc;
+            count++;
+        }
+    }
+
+    // Hàng trên (row - 1)
+    for(int i = 0; i < 2; i++)
+    {
+        int nr = row - 1;
+        int nc = col + diagOffsets[i];
+        if(nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS)
+        {
+            outRows[count] = nr;
+            outCols[count] = nc;
+            count++;
+        }
+    }
+
+    // Hàng dưới (row + 1)
+    for(int i = 0; i < 2; i++)
+    {
+        int nr = row + 1;
+        int nc = col + diagOffsets[i];
+        if(nr >= 0 && nr < ROWS && nc >= 0 && nc < COLS)
+        {
+            outRows[count] = nr;
+            outCols[count] = nc;
+            count++;
+        }
+    }
+
+    return count;
+}
+
+int GSPlayView::FindConnectedGroup(int row, int col, uint8_t color, int outRows[ROWS * COLS], int outCols[ROWS * COLS])
+{
+    bool visited[ROWS][COLS];
+    for(int r = 0; r < ROWS; r++)
+        for(int c = 0; c < COLS; c++)
+            visited[r][c] = false;
+
+    // Stack thủ công cho DFS (tránh đệ quy, an toàn cho stack MCU nhỏ)
+    int stackRows[ROWS * COLS];
+    int stackCols[ROWS * COLS];
+    int stackTop = 0;
+
+    stackRows[stackTop] = row;
+    stackCols[stackTop] = col;
+    stackTop++;
+    visited[row][col] = true;
+
+    int count = 0;
+
+    while(stackTop > 0)
+    {
+        stackTop--;
+        int curR = stackRows[stackTop];
+        int curC = stackCols[stackTop];
+
+        outRows[count] = curR;
+        outCols[count] = curC;
+        count++;
+
+        int neighborRows[6], neighborCols[6];
+        int nCount = GetNeighbors(curR, curC, neighborRows, neighborCols);
+
+        for(int i = 0; i < nCount; i++)
+        {
+            int nr = neighborRows[i];
+            int nc = neighborCols[i];
+
+            if(visited[nr][nc])
+                continue;
+
+            if(grid[nr][nc] == color)
+            {
+                visited[nr][nc] = true;
+                stackRows[stackTop] = nr;
+                stackCols[stackTop] = nc;
+                stackTop++;
+            }
+        }
+    }
+
+    return count;
+}
+
+void GSPlayView::RemoveGroup(int rows[], int cols[], int count)
+{
+    for(int i = 0; i < count; i++)
+    {
+        int r = rows[i];
+        int c = cols[i];
+        grid[r][c] = EMPTY_CELL;
+    }
+}
+
+bool GSPlayView::CheckBulletCollision()
+{
+    float collideRadius = (float)CELL_H * 0.9f;
+
+    // ----- 1. Tìm ô ĐÃ CÓ QUẢ gần viên đạn nhất, trong bán kính va chạm -----
+    int hitRow = -1, hitCol = -1;
+    float bestHitDistSq = 1e9f;
+
+    for(int r = 0; r < ROWS; r++)
+    {
+        for(int c = 0; c < COLS; c++)
+        {
+            if(grid[r][c] == EMPTY_CELL)
+                continue;
+
+            float cx, cy;
+            CellToPixelCenter(r, c, cx, cy);
+
+            float dx = bulletX - cx;
+            float dy = bulletY - cy;
+            float distSq = dx * dx + dy * dy;
+
+            if(distSq <= collideRadius * collideRadius && distSq < bestHitDistSq)
+            {
+                bestHitDistSq = distSq;
+                hitRow = r;
+                hitCol = c;
+            }
+        }
+    }
+
+    // ----- 2. Kiểm tra chạm trần (vượt qua đỉnh hàng 0) -----
+    float ceilingY = (float)yOffset;
+    bool hitCeiling = (bulletY <= ceilingY + (float)CELL_H * 0.5f);
+
+    if(hitRow == -1 && !hitCeiling)
+        return false; // chưa va chạm gì cả, tiếp tục bay
+
+    // ----- 3. Xác định ô ĐÍCH để gắn viên đạn -----
+    int targetRow, targetCol;
+
+    if(hitRow == -1)
+    {
+        // Chỉ chạm trần, không chạm quả nào -> snap vào hàng 0 theo cột gần bulletX nhất
+        targetRow = 0;
+        float colOffset0 = 0.0f; // hàng 0 luôn offset = 0 (hàng chẵn)
+        targetCol = (int)roundf((bulletX - colOffset0) / (float)CELL_W);
+        if(targetCol < 0) targetCol = 0;
+        if(targetCol >= COLS) targetCol = COLS - 1;
+    }
+    else
+    {
+        // Chạm 1 quả tại (hitRow, hitCol). Ô đích phải là 1 trong các ô LÂN CẬN
+        // còn TRỐNG của (hitRow, hitCol), chọn ô gần vị trí viên đạn nhất.
+        int neighborRows[6], neighborCols[6];
+        int nCount = GetNeighbors(hitRow, hitCol, neighborRows, neighborCols);
+
+        int bestRow = -1, bestCol = -1;
+        float bestDist = 1e9f;
+
+        for(int i = 0; i < nCount; i++)
+        {
+            int nr = neighborRows[i];
+            int nc = neighborCols[i];
+
+            if(grid[nr][nc] != EMPTY_CELL)
+                continue; // chỉ xét ô trống
+
+            float ncx, ncy;
+            CellToPixelCenter(nr, nc, ncx, ncy);
+            float ddx = bulletX - ncx;
+            float ddy = bulletY - ncy;
+            float d = ddx * ddx + ddy * ddy;
+
+            if(d < bestDist)
+            {
+                bestDist = d;
+                bestRow = nr;
+                bestCol = nc;
+            }
+        }
+
+        if(bestRow == -1)
+        {
+            // Không có ô trống lân cận nào (lưới đặc kín quanh điểm va chạm) -> bỏ qua
+            return false;
+        }
+
+        targetRow = bestRow;
+        targetCol = bestCol;
+    }
+
+    // ----- Gắn viên đạn vào ô đích -----
+    grid[targetRow][targetCol] = bulletColor;
+
+    RenderGrid();
+
+    // ----- Kiểm tra nhóm cùng màu để nổ -----
+    int groupRows[ROWS * COLS];
+    int groupCols[ROWS * COLS];
+    int groupCount = FindConnectedGroup(targetRow, targetCol, grid[targetRow][targetCol], groupRows, groupCols);
+
+    if(groupCount >= MIN_GROUP_TO_POP)
+    {
+        RemoveGroup(groupRows, groupCols, groupCount);
+        RenderGrid();
+    }
+
+    return true;
 }
 
 void GSPlayView::tearDownScreen()
