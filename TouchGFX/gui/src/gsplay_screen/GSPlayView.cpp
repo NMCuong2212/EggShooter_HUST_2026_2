@@ -4,6 +4,7 @@
 #include "stm32f4xx_hal.h"
 #include "main.h"
 #include <math.h>
+#include <touchgfx/Unicode.hpp>
 
 extern uint32_t gSeed;
 
@@ -263,12 +264,21 @@ bool GSPlayView::CheckGameOver()
     return false;
 }
 
+void GSPlayView::UpdateScoreText()
+{
+    touchgfx::Unicode::snprintf(scoreBuffer, 16, "%d", score);
+    Score.setWildcard(scoreBuffer);
+    Score.invalidate();
+}
+
 void GSPlayView::setupScreen()
 {
     GSPlayViewBase::setupScreen();
 
     containerGrid.setPosition(0, 30, 240, 220);
     rowTimerTicks = 0;
+    score = 0;
+    UpdateScoreText();
 
     // Hàng 0 luôn để TRỐNG, làm vùng đệm để viên đạn luôn có chỗ dính ngay từ đầu game.
     // Lưới các quả trứng "thật" bắt đầu từ hàng 1.
@@ -580,6 +590,8 @@ void GSPlayView::UpdateBullet()
             {
                 RemoveGroup(groupRows, groupCols, groupCount);
                 RenderGrid();
+                score += groupCount * 10;
+                UpdateScoreText();
                 UpdateActiveColors();
             }
 
@@ -867,6 +879,8 @@ bool GSPlayView::CheckBulletCollision()
     {
         RemoveGroup(groupRows, groupCols, groupCount);
         RenderGrid();
+        score += groupCount * 10;
+        UpdateScoreText();
         UpdateActiveColors();
     }
 

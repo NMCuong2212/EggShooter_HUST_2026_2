@@ -53,6 +53,9 @@ private:
     uint32_t tickCounter;
     uint32_t rowTimerTicks;
 
+    int score;
+    touchgfx::Unicode::UnicodeChar scoreBuffer[16];
+
     // ----- Viên bóng bắn ra -----
     touchgfx::Image bullet;
     bool isBulletFlying;
@@ -71,6 +74,7 @@ private:
     void UpdateActiveColors();
     void AddNewRow();
     bool CheckGameOver();
+    void UpdateScoreText();
 
     void FireBullet();
     void UpdateBullet();
