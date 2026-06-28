@@ -30,13 +30,15 @@ public:
 private:
     uint32_t Random();
 
-    static const int ROWS = 8;
+    static const int ROWS = 10;
     static const int COLS = 7;
 
     static const int CELL_W = 32;
     static const int CELL_H = 24;
 
     static const int FINAL_OFFSET = 0;
+
+    static const int GRID_Y = 30;
 
     // Giá trị đặc biệt nghĩa là "ô trống" (đã nổ hoặc chưa từng có quả)
     static const uint8_t EMPTY_CELL = 255;
@@ -49,6 +51,7 @@ private:
     bool isDropping;
 
     uint32_t tickCounter;
+    uint32_t rowTimerTicks;
 
     // ----- Viên bóng bắn ra -----
     touchgfx::Image bullet;
@@ -66,6 +69,8 @@ private:
     void SetEggBitmap(touchgfx::Image& img, uint8_t color);
     void RollNextEgg();
     void UpdateActiveColors();
+    void AddNewRow();
+    bool CheckGameOver();
 
     void FireBullet();
     void UpdateBullet();

@@ -33,6 +33,7 @@ GSPlayView::GSPlayView()
     yOffset = -250;
     isDropping = true;
     tickCounter = 0;
+    rowTimerTicks = 0;
 
     isBulletFlying = false;
     bulletX = 0.0f;
@@ -183,9 +184,91 @@ void GSPlayView::UpdateActiveColors()
     }
 }
 
+void GSPlayView::AddNewRow()
+{
+    // 1. Shift all rows down by 1.
+    for(int r = ROWS - 1; r > 0; r--)
+    {
+        for(int c = 0; c < COLS; c++)
+        {
+            grid[r][c] = grid[r - 1][c];
+        }
+    }
+
+    // 2. Generate a new row 0 using active colors from the rest of the grid.
+    bool presentColors[4] = { false };
+    int numPresent = 0;
+    for(int r = 1; r < ROWS; r++)
+    {
+        for(int c = 0; c < COLS; c++)
+        {
+            if(grid[r][c] != EMPTY_CELL && grid[r][c] < 4)
+            {
+                if(!presentColors[grid[r][c]])
+                {
+                    presentColors[grid[r][c]] = true;
+                    numPresent++;
+                }
+            }
+        }
+    }
+
+    uint8_t pool[4];
+    int poolSize = 0;
+    if(numPresent > 0)
+    {
+        for(int i = 0; i < 4; i++)
+        {
+            if(presentColors[i])
+            {
+                pool[poolSize++] = i;
+            }
+        }
+    }
+
+    for(int c = 0; c < COLS; c++)
+    {
+        if(poolSize > 0)
+        {
+            Random();
+            grid[0][c] = pool[(Random() >> 24) % poolSize];
+        }
+        else
+        {
+            Random();
+            grid[0][c] = (Random() >> 24) % 4;
+        }
+    }
+
+    // 3. Render grid.
+    RenderGrid();
+
+    // 4. Check for Game Over immediately.
+    if(CheckGameOver())
+    {
+        application().gotoGSMenuScreenBlockTransition();
+    }
+}
+
+bool GSPlayView::CheckGameOver()
+{
+    // Game Over if there is any egg in the last row (index ROWS - 1)
+    for(int c = 0; c < COLS; c++)
+    {
+        if(grid[ROWS - 1][c] != EMPTY_CELL)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 void GSPlayView::setupScreen()
 {
     GSPlayViewBase::setupScreen();
+
+    containerGrid.setPosition(0, 30, 240, 220);
+    rowTimerTicks = 0;
 
     // Hàng 0 luôn để TRỐNG, làm vùng đệm để viên đạn luôn có chỗ dính ngay từ đầu game.
     // Lưới các quả trứng "thật" bắt đầu từ hàng 1.
@@ -349,15 +432,23 @@ void GSPlayView::handleTickEvent()
     UpdateBullet();
 
     if(!isDropping)
+    {
+        rowTimerTicks++;
+        if(rowTimerTicks >= 1800) // 30 seconds at 60 FPS
+        {
+            rowTimerTicks = 0;
+            AddNewRow();
+        }
         return;
+    }
 
     tickCounter++;
 
-    if(tickCounter >= 7)
+    if(tickCounter >= 2)
     {
         tickCounter = 0;
 
-        yOffset += 2;
+        yOffset += 3;
 
         if(yOffset >= FINAL_OFFSET)
         {
@@ -438,6 +529,15 @@ void GSPlayView::UpdateBullet()
         bulletVX = -bulletVX;
     }
 
+    // Bảo vệ biên dưới (nếu bắn xuống hoặc đạn trôi)
+    if(bulletY > 320.0f)
+    {
+        isBulletFlying = false;
+        bullet.setVisible(false);
+        bullet.invalidate();
+        return;
+    }
+
     // Kiểm tra va chạm với lưới hoặc "trần" trên cùng
     if(CheckBulletCollision())
     {
@@ -451,7 +551,7 @@ void GSPlayView::UpdateBullet()
     // Phòng hờ: nếu vì lý do gì đó viên đạn vượt qua cả vùng trần mà chưa được
     // CheckBulletCollision() bắt được (ví dụ yOffset thay đổi giữa lúc bắn),
     // ép buộc gắn nó vào hàng 0 ngay tại đây, không để biến mất vô ích.
-    if(bulletY < (float)yOffset - (float)CELL_H)
+    if(bulletY < (float)GRID_Y + (float)yOffset - (float)CELL_H)
     {
         int forceCol;
         float colOffset = 0.0f; // hàng 0 luôn offset = 0
@@ -482,6 +582,15 @@ void GSPlayView::UpdateBullet()
                 RenderGrid();
                 UpdateActiveColors();
             }
+
+            if(CheckGameOver())
+            {
+                application().gotoGSMenuScreenBlockTransition();
+                isBulletFlying = false;
+                bullet.setVisible(false);
+                bullet.invalidate();
+                return;
+            }
         }
 
         isBulletFlying = false;
@@ -499,7 +608,7 @@ void GSPlayView::UpdateBullet()
 void GSPlayView::PixelToCell(float x, float y, int &outRow, int &outCol)
 {
     // Hàng được tính trước (vì offset cột phụ thuộc vào hàng chẵn/lẻ)
-    int row = (int)roundf((y - yOffset) / (float)CELL_H);
+    int row = (int)roundf((y - (float)GRID_Y - yOffset) / (float)CELL_H);
 
     if(row < 0) row = 0;
     if(row >= ROWS) row = ROWS - 1;
@@ -519,7 +628,7 @@ void GSPlayView::CellToPixelCenter(int row, int col, float &outX, float &outY)
     float colOffset = (row % 2) ? 16.0f : 0.0f;
     // +CELL_W/2, +CELL_H/2 để lấy tâm ô thay vì góc trên-trái
     outX = col * (float)CELL_W + colOffset + (float)CELL_W / 2.0f;
-    outY = row * (float)CELL_H + yOffset + (float)CELL_H / 2.0f;
+    outY = (float)GRID_Y + row * (float)CELL_H + yOffset + (float)CELL_H / 2.0f;
 }
 
 int GSPlayView::GetNeighbors(int row, int col, int outRows[6], int outCols[6])
@@ -684,7 +793,7 @@ bool GSPlayView::CheckBulletCollision()
     }
 
     // ----- 2. Kiểm tra chạm trần (vượt qua đỉnh hàng 0) -----
-    float ceilingY = (float)yOffset;
+    float ceilingY = (float)GRID_Y + (float)yOffset;
     bool hitCeiling = (bulletCenterY <= ceilingY + (float)CELL_H * 0.5f);
 
     if(hitRow == -1 && !hitCeiling)
@@ -759,6 +868,11 @@ bool GSPlayView::CheckBulletCollision()
         RemoveGroup(groupRows, groupCols, groupCount);
         RenderGrid();
         UpdateActiveColors();
+    }
+
+    if(CheckGameOver())
+    {
+        application().gotoGSMenuScreenBlockTransition();
     }
 
     return true;
