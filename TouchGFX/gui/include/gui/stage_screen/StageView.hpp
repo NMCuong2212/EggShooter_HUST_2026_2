@@ -11,6 +11,10 @@ public:
     virtual ~StageView() {}
     virtual void setupScreen();
     virtual void tearDownScreen();
+
+    virtual void setStage1();
+    virtual void setStage2();
+    virtual void setStage3();
 protected:
 };
 

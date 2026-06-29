@@ -27,6 +27,23 @@ public:
 
     virtual ~GSPlayPresenter() {}
 
+    void saveHighScore(int score)
+    {
+        if (model)
+        {
+            model->saveHighScore(score);
+        }
+    }
+
+    int getSelectedStage()
+    {
+        if (model)
+        {
+            return model->getSelectedStage();
+        }
+        return 1;
+    }
+
 private:
     GSPlayPresenter();
 

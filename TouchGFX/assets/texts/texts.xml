@@ -7,7 +7,7 @@
     <TextGroup Id="Group1" />
     <TextGroup Id="Unsorted">
       <Text Id="__SingleUse_B9WT" Alignment="Left" TypographyId="Default">
-        <Translation Language="GB">Score: &lt;score&gt;</Translation>
+        <Translation Language="GB">Score: &lt;value&gt;</Translation>
       </Text>
       <Text Id="__SingleUse_UWU8" Alignment="Left" TypographyId="Default">
         <Translation Language="GB">SELECT STAGE</Translation>
@@ -15,10 +15,13 @@
       <Text Id="__SingleUse_E3EO" Alignment="Left" TypographyId="Default">
         <Translation Language="GB">CLICK TO PLAY</Translation>
       </Text>
+      <Text Id="HighScoreText" Alignment="Center" TypographyId="Default">
+        <Translation Language="GB">High Score: &lt;value&gt;</Translation>
+      </Text>
     </TextGroup>
   </Texts>
   <Typographies>
-    <Typography Id="Default" Font="verdana.ttf" Size="20" Bpp="4" IsVector="no" Direction="LTR" FallbackCharacter="?" />
+    <Typography Id="Default" Font="verdana.ttf" Size="20" Bpp="4" IsVector="no" Direction="LTR" FallbackCharacter="?" WildcardCharacters="0123456789" />
     <Typography Id="Large" Font="verdana.ttf" Size="40" Bpp="4" IsVector="no" Direction="LTR" FallbackCharacter="?" />
     <Typography Id="Small" Font="verdana.ttf" Size="10" Bpp="4" IsVector="no" Direction="LTR" FallbackCharacter="?" />
   </Typographies>

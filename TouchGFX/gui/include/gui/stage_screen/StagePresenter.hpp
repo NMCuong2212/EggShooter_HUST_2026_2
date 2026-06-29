@@ -27,6 +27,14 @@ public:
 
     virtual ~StagePresenter() {}
 
+    void setSelectedStage(int stage)
+    {
+        if (model)
+        {
+            model->setSelectedStage(stage);
+        }
+    }
+
 private:
     StagePresenter();
 

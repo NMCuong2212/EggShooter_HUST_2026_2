@@ -27,6 +27,15 @@ public:
 
     virtual ~GSMenuPresenter() {}
 
+    int getHighScore()
+    {
+        if (model)
+        {
+            return model->getHighScore();
+        }
+        return 0;
+    }
+
 private:
     GSMenuPresenter();
 

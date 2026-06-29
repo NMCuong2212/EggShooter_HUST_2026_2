@@ -1,17 +1,23 @@
 #include <gui/gsplay_screen/GSPlayView.hpp>
 #include <images/BitmapDatabase.hpp>
 #include <stdlib.h>
+#ifndef SIMULATOR
 #include "stm32f4xx_hal.h"
 #include "main.h"
+#endif
 #include <math.h>
 #include <touchgfx/Unicode.hpp>
 
+#ifdef SIMULATOR
+uint32_t gSeed = 12345;
+#else
 extern uint32_t gSeed;
+#endif
 
-#ifndef SIMULATOR
 extern "C" void Joystick_Read(uint8_t *outX, uint8_t *outY);
 extern "C" uint8_t Button_IsPressed(void);
-#else
+
+#ifdef SIMULATOR
 extern "C" void Joystick_Read(uint8_t *outX, uint8_t *outY)
 {
     *outX = 127;
@@ -267,13 +273,34 @@ bool GSPlayView::CheckGameOver()
 void GSPlayView::UpdateScoreText()
 {
     touchgfx::Unicode::snprintf(scoreBuffer, 16, "%d", score);
-    Score.setWildcard(scoreBuffer);
+    Score.setWildcard1(scoreBuffer);
+    Score.resizeToCurrentText();
     Score.invalidate();
+
+    presenter->saveHighScore(score);
 }
 
 void GSPlayView::setupScreen()
 {
     GSPlayViewBase::setupScreen();
+
+    // Set width to avoid cropping wildcard value
+    Score.setWidth(200);
+
+    // Get selected stage difficulty
+    int stage = presenter->getSelectedStage();
+    if (stage == 1)
+    {
+        rowDropIntervalTicks = 1800; // 30 seconds
+    }
+    else if (stage == 2)
+    {
+        rowDropIntervalTicks = 1200; // 20 seconds
+    }
+    else // stage == 3
+    {
+        rowDropIntervalTicks = 720;  // 12 seconds
+    }
 
     containerGrid.setPosition(0, 30, 240, 220);
     rowTimerTicks = 0;
@@ -287,30 +314,62 @@ void GSPlayView::setupScreen()
         grid[0][c] = EMPTY_CELL;
     }
 
+    int maxInitialRows = 3;
+    if (stage == 2)
+    {
+        maxInitialRows = 4;
+    }
+    else if (stage == 3)
+    {
+        maxInitialRows = 5;
+    }
+
     for(int r = 1; r < ROWS; r++)
     {
         for(int c = 0; c < COLS; c++)
         {
-            if(r < 4)
+            if(r < maxInitialRows)
             {
-                if(r == 1 && c == 0)
+                uint8_t bestColor = 0;
+                int minGroupSize = 999;
+
+                // Shuffle colors to keep color distribution random
+                uint8_t colors[4] = {0, 1, 2, 3};
+                for (int i = 3; i > 0; i--)
                 {
-                    grid[r][c] = (Random() >> 16) % 4;
+                    Random();
+                    int j = (Random() >> 16) % (i + 1);
+                    uint8_t temp = colors[i];
+                    colors[i] = colors[j];
+                    colors[j] = temp;
                 }
-                else
+
+                // Try each color and find one that keeps the group size <= 2
+                for (int i = 0; i < 4; i++)
                 {
-                    if(((Random() >> 16) % 100) < 70)
+                    uint8_t testColor = colors[i];
+                    grid[r][c] = testColor;
+
+                    int tempRows[ROWS * COLS];
+                    int tempCols[ROWS * COLS];
+                    int groupCount = FindConnectedGroup(r, c, testColor, tempRows, tempCols);
+
+                    grid[r][c] = EMPTY_CELL; // Restore
+
+                    if (groupCount <= 2)
                     {
-                        if(c > 0)
-                            grid[r][c] = grid[r][c - 1];
-                        else
-                            grid[r][c] = grid[r - 1][c];
+                        bestColor = testColor;
+                        break;
                     }
-                    else
+
+                    if (groupCount < minGroupSize)
                     {
-                        grid[r][c] = (Random() >> 16) % 4;
+                        minGroupSize = groupCount;
+                        bestColor = testColor;
                     }
                 }
+
+                grid[r][c] = bestColor;
             }
             else
             {
@@ -444,7 +503,7 @@ void GSPlayView::handleTickEvent()
     if(!isDropping)
     {
         rowTimerTicks++;
-        if(rowTimerTicks >= 1800) // 30 seconds at 60 FPS
+        if(rowTimerTicks >= rowDropIntervalTicks)
         {
             rowTimerTicks = 0;
             AddNewRow();

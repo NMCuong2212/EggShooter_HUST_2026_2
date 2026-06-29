@@ -26,7 +26,7 @@
             "X": 45,
             "Y": 131,
             "Width": 151,
-            "Height": 20,
+            "Height": 24,
             "TextId": "__SingleUse_E3EO",
             "TextRotation": "0",
             "Color": {
@@ -381,7 +381,7 @@
             "Type": "TextArea",
             "Name": "Score",
             "Width": 73,
-            "Height": 20,
+            "Height": 24,
             "TextId": "__SingleUse_B9WT",
             "TextRotation": "0",
             "Color": {
@@ -389,7 +389,8 @@
               "Green": 31,
               "Blue": 31
             },
-            "AutoSize": true
+            "AutoSize": true,
+            "Wildcard1": {}
           },
           {
             "Type": "Container",
