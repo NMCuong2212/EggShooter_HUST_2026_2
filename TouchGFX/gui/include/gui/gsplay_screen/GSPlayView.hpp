@@ -54,6 +54,8 @@ private:
     uint32_t rowTimerTicks;
     uint32_t rowDropIntervalTicks;
 
+    int vibrationTicks;
+
     int score;
     touchgfx::Unicode::UnicodeChar scoreBuffer[16];
 

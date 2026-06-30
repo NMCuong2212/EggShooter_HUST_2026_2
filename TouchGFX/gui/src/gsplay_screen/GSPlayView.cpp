@@ -52,6 +52,7 @@ GSPlayView::GSPlayView()
 
     currentEggColor = 0;
     nextEggColor = 0;
+    vibrationTicks = 0;
 }
 
 uint32_t GSPlayView::Random()
@@ -144,7 +145,88 @@ void GSPlayView::UpdateActiveColors()
 
     if(numPresent == 0)
     {
-        application().gotoStageScreenBlockTransition();
+        // Repopulate the grid (just like at startup)
+        int stage = presenter->getSelectedStage();
+        int maxInitialRows = 3;
+        if (stage == 2)
+        {
+            maxInitialRows = 4;
+        }
+        else if (stage == 3)
+        {
+            maxInitialRows = 5;
+        }
+
+        // Hang 0 luon de TRONG
+        for(int c = 0; c < COLS; c++)
+        {
+            grid[0][c] = EMPTY_CELL;
+        }
+
+        for(int r = 1; r < ROWS; r++)
+        {
+            for(int c = 0; c < COLS; c++)
+            {
+                if(r < maxInitialRows)
+                {
+                    uint8_t bestColor = 0;
+                    int minGroupSize = 999;
+
+                    // Shuffle colors to keep color distribution random
+                    uint8_t colors[4] = {0, 1, 2, 3};
+                    for (int i = 3; i > 0; i--)
+                    {
+                        Random();
+                        int j = (Random() >> 16) % (i + 1);
+                        uint8_t temp = colors[i];
+                        colors[i] = colors[j];
+                        colors[j] = temp;
+                    }
+
+                    // Try each color and find one that keeps the group size <= 2
+                    for (int i = 0; i < 4; i++)
+                    {
+                        uint8_t testColor = colors[i];
+                        grid[r][c] = testColor;
+
+                        int tempRows[ROWS * COLS];
+                        int tempCols[ROWS * COLS];
+                        int groupCount = FindConnectedGroup(r, c, testColor, tempRows, tempCols);
+
+                        grid[r][c] = EMPTY_CELL; // Restore
+
+                        if (groupCount <= 2)
+                        {
+                            bestColor = testColor;
+                            break;
+                        }
+
+                        if (groupCount < minGroupSize)
+                        {
+                            minGroupSize = groupCount;
+                            bestColor = testColor;
+                        }
+                    }
+
+                    grid[r][c] = bestColor;
+                }
+                else
+                {
+                    grid[r][c] = EMPTY_CELL;
+                }
+            }
+        }
+
+        // Truot khoi trung xuong tu tren
+        yOffset = -250;
+        isDropping = true;
+        tickCounter = 0;
+        rowTimerTicks = 0;
+
+        RenderGrid();
+
+        // Cap nhat lai active colors cho song moi
+        UpdateActiveColors();
         return;
     }
 
@@ -283,6 +365,12 @@ void GSPlayView::UpdateScoreText()
 void GSPlayView::setupScreen()
 {
     GSPlayViewBase::setupScreen();
+
+    // Rung thu 1.5 giay khi vao game de test phan cung va ket noi
+    vibrationTicks = 90;
+#ifndef SIMULATOR
+    HAL_GPIO_WritePin(GPIOD, GPIO_PIN_5, GPIO_PIN_SET);
+#endif
 
     // Set width to avoid cropping wildcard value
     Score.setWidth(200);
@@ -474,6 +562,18 @@ void GSPlayView::RenderGrid()
 
 void GSPlayView::handleTickEvent()
 {
+    // ----- CẬP NHẬT RUNG ĐỘNG CƠ -----
+    if (vibrationTicks > 0)
+    {
+        vibrationTicks--;
+        if (vibrationTicks == 0)
+        {
+#ifndef SIMULATOR
+            HAL_GPIO_WritePin(GPIOD, GPIO_PIN_5, GPIO_PIN_RESET);
+#endif
+        }
+    }
+
 #ifndef SIMULATOR
     // ----- ĐỌC JOYSTICK -----
     uint8_t joyX, joyY;
@@ -827,6 +927,14 @@ void GSPlayView::RemoveGroup(int rows[], int cols[], int count)
         int c = cols[i];
         grid[r][c] = EMPTY_CELL;
     }
+
+    if (count > 0)
+    {
+        vibrationTicks = 30; // Rung trong 30 ticks (~500ms) de dong co kip chay
+#ifndef SIMULATOR
+        HAL_GPIO_WritePin(GPIOD, GPIO_PIN_5, GPIO_PIN_SET);
+#endif
+    }
 }
 
 bool GSPlayView::CheckBulletCollision()
@@ -954,6 +1062,9 @@ bool GSPlayView::CheckBulletCollision()
 void GSPlayView::tearDownScreen()
 {
     GSPlayViewBase::tearDownScreen();
+#ifndef SIMULATOR
+    HAL_GPIO_WritePin(GPIOD, GPIO_PIN_5, GPIO_PIN_RESET);
+#endif
 }
 
 void GSPlayView::handleClickEvent(const touchgfx::ClickEvent& event)
